@@ -14,35 +14,21 @@ ci_fixed_step <- function(fit, statistic = "score") {
 
 # ── vc_ci ────────────────────────────────────────────────────────────────────
 
-test_that("vc_ci returns a 1-row vc_ci matrix", {
+test_that("vc_ci returns a named matrix with the estimates inside the bounds", {
   skip_on_cran()
-  ci <- vc_ci(fit_ri, parm = 1L)
-  expect_true(is.matrix(ci))
+  ci <- vc_ci(fit_rs)
+  vc <- as.data.frame(VarCorr(fit_rs), order = "lower.tri")
   expect_s3_class(ci, "vc_ci")
-  expect_equal(nrow(ci), 1L)
-  expect_equal(colnames(ci), c("estimate", "lower", "upper"))
-  expect_true(is.numeric(ci))
-})
-
-test_that("vc_ci: lower < MLE < upper, and estimate column matches VarCorr", {
-  skip_on_cran()
-  ci <- vc_ci(fit_ri, parm = 1L)
-  mle <- as.data.frame(VarCorr(fit_ri), order = "lower.tri")$vcov[1]
-  expect_equal(as.numeric(ci[1, "estimate"]), mle)
-  expect_lt(ci[1, "lower"], mle)
-  expect_gt(ci[1, "upper"], mle)
-})
-
-test_that("vc_ci: lower < upper", {
-  skip_on_cran()
-  ci <- vc_ci(fit_ri, parm = 1L)
-  expect_lt(ci[1, "lower"], ci[1, "upper"])
-})
-
-test_that("vc_ci: lower bound is non-negative for variance parameter", {
-  skip_on_cran()
-  ci <- vc_ci(fit_ri, parm = 1L)
-  expect_gte(ci[1, "lower"], 0)
+  expect_identical(dimnames(ci),
+                   list(c("var_(Intercept)|Subject",
+                          "cov_Days.(Intercept)|Subject",
+                          "var_Days|Subject", "var_Residual"),
+                        c("estimate", "lower", "upper")))
+  expect_equal(unname(ci[, "estimate"]), vc$vcov)
+  expect_true(all(ci[, "lower"] < ci[, "estimate"] &
+                    ci[, "estimate"] < ci[, "upper"]))
+  # Lower bounds of variances are nonnegative by default
+  expect_true(all(ci[is.na(vc$var2), "lower"] >= 0))
 })
 
 test_that("print and tidy methods work for confidence intervals", {
@@ -71,6 +57,18 @@ test_that("single-parameter score tests agree with the intervals", {
   }
 })
 
+test_that("on an ML fit the statistic has the critical value at the bounds", {
+  skip_on_cran()
+  fit_ml <- lmer(Reaction ~ Days + (1 | Subject), data = sleepstudy,
+                 REML = FALSE)
+  ci <- vc_ci(fit_ml)
+  expect_output(print(ci), "\\(score, ML\\)")
+  for (j in 1:2) for (bound in c("lower", "upper")) {
+    st <- vc_test(fit_ml, parm = j, null_value = ci[j, bound])
+    expect_equal(st$statistic[["S"]], qchisq(0.95, 1), tolerance = 1e-3)
+  }
+})
+
 test_that("accelerated and fixed-step searches agree", {
   skip_on_cran()
   # Both searches resolve the crossing to within one step_size (SE/40), so
@@ -93,47 +91,11 @@ test_that("a subset of parameters, by name or index, matches the full call", {
                ignore_attr = TRUE)
   expect_equal(unclass(vc_ci(fit_rs, parm = c(3L, 4L)))[, ],
                unclass(ci_sub)[, ], ignore_attr = TRUE)
+  # One parameter gives a matrix with one row
+  ci_one <- vc_ci(fit_rs, parm = 1L)
+  expect_identical(dim(ci_one), c(1L, 3L))
+  expect_equal(as.numeric(ci_one), as.numeric(ci_all[1, ]))
   expect_error(vc_ci(fit_rs, parm = "var_Hours|Subject"), "unknown parm")
-})
-
-test_that("vc_ci returns matrix with correct dimensions", {
-  skip_on_cran()
-  ci <- vc_ci(fit_ri)
-  expect_true(is.matrix(ci))
-  expect_equal(ncol(ci), 3L)
-  expect_equal(colnames(ci), c("estimate", "lower", "upper"))
-  # random intercept model: 1 RE variance + error variance
-  expect_equal(nrow(ci), 2L)
-})
-
-test_that("vc_ci: all lower < upper", {
-  skip_on_cran()
-  ci <- vc_ci(fit_rs)
-  expect_true(all(ci[, "lower"] < ci[, "upper"]))
-})
-
-test_that("vc_ci: all MLEs inside CIs", {
-  skip_on_cran()
-  ci <- vc_ci(fit_rs)
-  vc <- as.data.frame(VarCorr(fit_rs), order = "lower.tri")
-  mles <- vc$vcov
-  expect_true(all(ci[, "lower"] <= mles & mles <= ci[, "upper"]))
-})
-
-test_that("vc_ci: correct number of rows for random slope model", {
-  skip_on_cran()
-  ci <- vc_ci(fit_rs)
-  # intercept var, covariance, slope var, error var = 4 parameters
-  expect_equal(nrow(ci), 4L)
-  expect_identical(rownames(ci),
-                   c("var_(Intercept)|Subject", "cov_Days.(Intercept)|Subject",
-                     "var_Days|Subject", "var_Residual"))
-})
-
-test_that("vc_ci respects the parm argument", {
-  skip_on_cran()
-  ci <- vc_ci(fit_rs, parm = 1L)
-  expect_equal(nrow(ci), 1L)
 })
 
 test_that("onestep CIs agree with full profiling on sleepstudy", {
@@ -144,10 +106,8 @@ test_that("onestep CIs agree with full profiling on sleepstudy", {
 })
 
 # ── nonneg clamping ──────────────────────────────────────────────────────────
-# Build a small model whose random-effect variance MLE is near zero, so that
-# the unclamped score CI crosses zero on the lower side. The default nonneg
-# behavior should truncate the lower bound at 0; disabling nonneg should
-# recover a negative lower bound.
+# A small model whose random-effect variance estimate is positive and near
+# zero, so that the unclamped intervals extend below zero
 
 make_tiny_var_fit <- function(seed = 11L) {
   set.seed(seed)
@@ -163,21 +123,18 @@ make_tiny_var_fit <- function(seed = 11L) {
   ))
 }
 
-test_that("nonneg = TRUE clamps the variance lower bound at 0", {
+test_that("nonneg cuts a variance's interval at zero and nothing else", {
   skip_on_cran()
   fit <- make_tiny_var_fit()
-  ci  <- suppressWarnings(vc_ci(fit, parm = 1L))
-  expect_gte(ci[1, "lower"], 0)
-})
-
-test_that("nonneg = FALSE allows negative lower bound for a variance", {
-  skip_on_cran()
-  fit     <- make_tiny_var_fit()
-  ci_on   <- suppressWarnings(vc_ci(fit, parm = 1L, nonneg = TRUE))
-  ci_off  <- suppressWarnings(vc_ci(fit, parm = 1L, nonneg = FALSE))
-  # The raw lower bound need not be negative for this seed; the test
-  # enforces only that turning off the clamp does not increase it.
-  expect_lte(ci_off[1, "lower"], ci_on[1, "lower"] + 1e-8)
+  for (statistic in c("score", "rlrt")) {
+    # The score upper bound is infinite, with a warning
+    ci_on  <- suppressWarnings(vc_ci(fit, parm = 1L, statistic = statistic))
+    ci_off <- suppressWarnings(vc_ci(fit, parm = 1L, statistic = statistic,
+                                     nonneg = FALSE))
+    expect_identical(ci_on[1, "lower"], 0)
+    expect_lt(ci_off[1, "lower"], 0)
+    expect_identical(ci_on[1, "upper"], ci_off[1, "upper"])
+  }
 })
 
 test_that("nonneg does not clamp covariance parameters", {
@@ -186,14 +143,6 @@ test_that("nonneg does not clamp covariance parameters", {
   ci_on  <- vc_ci(fit_rs, nonneg = TRUE)
   ci_off <- vc_ci(fit_rs, nonneg = FALSE)
   expect_equal(ci_on[2, ], ci_off[2, ])
-})
-
-test_that("all variance lower bounds are nonneg under default", {
-  skip_on_cran()
-  ci <- vc_ci(fit_rs)
-  vc <- as.data.frame(VarCorr(fit_rs), order = "lower.tri")
-  is_var <- is.na(vc$var2)
-  expect_true(all(ci[is_var, "lower"] >= 0))
 })
 
 # ── statistic = "rlrt" ───────────────────────────────────────────────────────
@@ -233,16 +182,6 @@ test_that("rlrt: accelerated and fixed-step searches agree", {
   ci_a <- vc_ci(fit_ri, statistic = "rlrt")
   ci_f <- ci_fixed_step(fit_ri, statistic = "rlrt")
   expect_equal(as.numeric(ci_a), as.numeric(ci_f), tolerance = 1e-3)
-})
-
-test_that("rlrt respects the nonneg clamp", {
-  skip_on_cran()
-  fit    <- make_tiny_var_fit()
-  ci_on  <- suppressWarnings(vc_ci(fit, parm = 1L, statistic = "rlrt"))
-  ci_off <- suppressWarnings(vc_ci(fit, parm = 1L, statistic = "rlrt",
-                                     nonneg = FALSE))
-  expect_gte(ci_on[1, "lower"], 0)
-  expect_lte(ci_off[1, "lower"], ci_on[1, "lower"] + 1e-8)
 })
 
 test_that("rlrt rejects onestep = TRUE", {
@@ -286,6 +225,22 @@ test_that("rlrt: unclamped boundary interval lies entirely below zero", {
     vc_ci(fit, parm = 1L, statistic = "rlrt", nonneg = FALSE))
   expect_lt(ci[1, "lower"], ci[1, "upper"])
   expect_lt(ci[1, "upper"], 0)
+})
+
+test_that("rlrt: a negative maximizer with an interval reaching above zero", {
+  skip_on_cran()
+  # The estimate is zero and the maximizer over the extended set is negative;
+  # the interval without the cut is about (-0.37, 0.91)
+  fit <- make_tiny_var_fit(seed = 7L)
+  expect_warning(ci <- vc_ci(fit, parm = 1L, statistic = "rlrt"),
+                 "is negative .*The lower bound is truncated at 0")
+  expect_warning(ci_off <- vc_ci(fit, parm = 1L, statistic = "rlrt",
+                                 nonneg = FALSE),
+                 "is negative")
+  expect_identical(ci[1, "lower"], 0)
+  expect_lt(ci_off[1, "lower"], 0)
+  expect_gt(ci_off[1, "upper"], 0)
+  expect_identical(ci[1, "upper"], ci_off[1, "upper"])
 })
 
 test_that("score: origin outside the confidence set restarts and reports NA", {
@@ -390,6 +345,34 @@ test_that("the default parm excludes known parameters", {
                unclass(vc_ci(fit_rs, parm = 1L, known = 2L))[1, ])
 })
 
+test_that("with known parameters the bounds solve the defining equations", {
+  skip_on_cran()
+  m <- vc_model(fit_rs)
+  ll <- vc_loglik(m)
+  crit <- qchisq(0.95, 1)
+  ll_hat <- ll(m$psi_hat)$value
+  at <- function(b) replace(m$psi_hat, 1, b)
+  # Every other parameter known: nothing to maximize over
+  ci_s <- vc_ci(m, parm = 1L, known = 2:4)
+  ci_r <- vc_ci(m, parm = 1L, known = 2:4, statistic = "rlrt")
+  # One known: the two others maximized over by a general-purpose optimizer
+  ci_k <- vc_ci(m, parm = 1L, known = 2L, statistic = "rlrt")
+  ll_prof <- function(b) {
+    -optim(m$psi_hat[3:4], function(th) {
+      -ll(c(b, m$psi_hat[2], th), get_score = FALSE, get_inf = FALSE)$value
+    }, control = list(reltol = 1e-12))$value
+  }
+  for (bound in c("lower", "upper")) {
+    out <- ll(at(ci_s[1, bound]))
+    expect_equal(out$score[[1]]^2 / out$information[1, 1], crit,
+                 tolerance = 1e-3)
+    expect_equal(2 * (ll_hat - ll(at(ci_r[1, bound]))$value), crit,
+                 tolerance = 1e-3)
+    expect_equal(2 * (ll_hat - ll_prof(ci_k[1, bound])), crit,
+                 tolerance = 1e-3)
+  }
+})
+
 test_that("a statistic that levels off gives an infinite bound and a warning", {
   skip_on_cran()
   # The sample factor has 6 levels: as its variance grows, the signed score
@@ -400,6 +383,48 @@ test_that("a statistic that levels off gives an infinite bound and a warning", {
                  "levels off")
   expect_identical(ci[1, "upper"], Inf)
   expect_true(is.finite(ci[1, "lower"]))
+})
+
+# ── steps the search cannot take ─────────────────────────────────────────────
+
+test_that("a search with no feasible next step warns and returns its limit", {
+  skip_on_cran()
+  # The parameter set is the first parameter at its estimate
+  m0 <- vc_model(fit_rs)
+  m <- m0
+  m$ll <- structure(function(psi, ...) {
+    if (psi[1] == m0$psi_hat[1]) return(m0$ll(psi, ...))
+    list(value = -Inf, score = numeric(4), inf_mat = matrix(0, 4, 4))
+  }, r = 4L)
+  w <- capture_warnings(ci <- vc_ci(m, parm = 1L, nonneg = FALSE))
+  expect_identical(unname(ci[1, c("lower", "upper")]), c(-Inf, Inf))
+  expect_length(w, 2L)
+  expect_match(w, "No feasible starting point was found for the next step")
+  # A model with a start function of its own warns at the cut at zero too
+  m$start <- function(phi, fixed) NULL
+  w <- capture_warnings(ci <- vc_ci(m, parm = 1L))
+  expect_identical(unname(ci[1, c("lower", "upper")]), c(0, Inf))
+  expect_match(w, "No feasible starting point", all = TRUE)
+  expect_true(any(grepl("lower search; returning 0", w)))
+})
+
+test_that("the search stops short of evaluations that fail", {
+  skip_on_cran()
+  # The score is undefined above 1.5 times the estimate of the first
+  # parameter, below the upper bound
+  m0 <- vc_model(fit_rs)
+  m <- m0
+  m$ll <- structure(function(psi, get_val = TRUE, get_score = TRUE,
+                             get_inf = TRUE, expected = TRUE) {
+    out <- m0$ll(psi, get_val = get_val, get_score = get_score,
+                 get_inf = get_inf, expected = expected)
+    if (get_score && psi[1] > 1.5 * m0$psi_hat[1]) out$score[] <- NaN
+    out
+  }, r = 4L)
+  expect_warning(ci <- vc_ci(m, parm = 1L, num_points = 100),
+                 "upper bound not found")
+  expect_identical(ci[1, "upper"], Inf)
+  expect_identical(ci[1, "lower"], vc_ci(m0, parm = 1L)[1, "lower"])
 })
 
 # ── offsets ──────────────────────────────────────────────────────────────────

@@ -5,24 +5,17 @@ fit_rs <- lmer(Reaction ~ Days + (Days | Subject), data = sleepstudy, REML = TRU
 
 # ── vc_test return structure ────────────────────────────────────────────────
 
-test_that("vc_test returns an htest object", {
+test_that("vc_test returns an htest for the random-effect parameters", {
   res <- vc_test(fit_ri)
   expect_s3_class(res, "htest")
   expect_named(res$statistic, "S")
-  expect_named(res$parameter, "df")
+  expect_equal(res$parameter, c(df = 1))
   expect_equal(res$null.value, c("var_(Intercept)|Subject" = 0))
   expect_output(print(res), "Score test \\(REML\\)")
-})
-
-test_that("p-value is in [0, 1]", {
-  res <- vc_test(fit_ri)
-  expect_gte(res$p.value, 0)
-  expect_lte(res$p.value, 1)
-})
-
-test_that("df equals the number of tested parameters", {
-  res <- vc_test(fit_ri, parm = 1L)
-  expect_equal(res$parameter[["df"]], 1)
+  # Strong variability between subjects
+  expect_lt(res$p.value, 0.001)
+  # Two variances and a covariance in the random slope model
+  expect_equal(vc_test(fit_rs)$parameter, c(df = 3))
 })
 
 # ── score at MLE should be near zero ────────────────────────────────────────
@@ -75,21 +68,6 @@ test_that("score test agrees across computational methods", {
   res_q <- vc_test(fit_ri, method = "q_side")
   res_n <- vc_test(fit_ri, method = "n_side")
   expect_equal(res_n$statistic, res_q$statistic, tolerance = 1e-6)
-})
-
-# ── rejects zero variance when between-subject variability is strong ─────────
-
-test_that("random intercept is significant in sleepstudy", {
-  res <- vc_test(fit_ri)
-  expect_lt(res$p.value, 0.001)
-})
-
-# ── multiple random effects ──────────────────────────────────────────────────
-
-test_that("works with random slope model, testing all RE params", {
-  res <- vc_test(fit_rs)
-  expect_s3_class(res, "htest")
-  expect_equal(res$parameter[["df"]], 3)  # intercept var, covariance, slope var
 })
 
 # ── Efficient information: factorized Schur complement ───────────────────────

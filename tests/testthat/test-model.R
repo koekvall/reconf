@@ -41,3 +41,21 @@ test_that("vc_loglik returns named value, score, and information", {
   expect_error(ll(psi_hat[-1]), "length r = 4")
   expect_error(ll(c(NA, 10, 35, 650)), "finite")
 })
+
+test_that("vc_loglik without fixed effects is the Gaussian log-likelihood", {
+  fit0 <- lmer(Reaction ~ 0 + (1 | Subject), data = sleepstudy)
+  m <- vc_model(fit0)
+  ll <- vc_loglik(m)
+  # The restricted likelihood is then the likelihood
+  expect_output(print(m), "\\(ML\\)")
+  expect_equal(ll(m$psi_hat)$value, as.numeric(logLik(fit0)), tolerance = 1e-8)
+  # Away from the estimates, against the dense computation
+  psi <- m$psi_hat * c(1.3, 0.8)
+  y <- sleepstudy$Reaction
+  Sigma <- psi[1] * as.matrix(tcrossprod(getME(fit0, "Z"))) +
+    psi[2] * diag(length(y))
+  val <- -0.5 * (length(y) * log(2 * pi) +
+                   as.numeric(determinant(Sigma)$modulus) +
+                   sum(y * solve(Sigma, y)))
+  expect_equal(ll(psi)$value, val, tolerance = 1e-10)
+})

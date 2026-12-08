@@ -37,6 +37,12 @@ test_that("vc_test warns when no root is found", {
                  "root of their score")
 })
 
+test_that("vc_test warns when the optimizer does not converge", {
+  w <- capture_warnings(vc_test(fit_rs, parm = 1L, null_value = 100,
+                                iterlim = 1L))
+  expect_true(any(grepl("did not converge in 1 iterations", w)))
+})
+
 test_that("vc_ci warns once per interval when no root is found", {
   skip_on_cran()
   w <- capture_warnings(vc_ci(fit_miss, parm = 2L, num_points = 20))

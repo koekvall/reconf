@@ -1,3 +1,11 @@
+# reconf (development version)
+
+* `vc_ci()` and `vc_test()` gain `comb`, a matrix whose rows are linear
+  combinations of the covariance parameters, such as a random intercept
+  variance plus the error variance. `vc_ci()` computes an interval for each
+  row and `vc_test()` tests the rows jointly. In `vc_ci()`, `nonneg` applies
+  to the combinations that are variances; see `?vc_ci`.
+
 # reconf 0.2.1
 
 * Builds with Eigen 5 (#4, @eddelbuettel).

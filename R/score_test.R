@@ -7,14 +7,18 @@
 #' @param parm the tested parameters, as names or indices as in
 #'   \code{\link{vc_ci}}. If \code{NULL}, all random-effect covariance
 #'   parameters not in \code{known}.
-#' @param null_value values of the tested parameters under the null
-#'   hypothesis, recycled to the length of \code{parm}.
+#' @param null_value values of the tested parameters or combinations under
+#'   the null hypothesis, recycled to their number.
+#' @param comb a numeric matrix whose rows are linearly independent
+#'   combinations of the covariance parameters, tested jointly in place of
+#'   \code{parm}; a vector is one combination. Columns and row names are as
+#'   in \code{\link{vc_ci}}.
 #'
 #' @return An object of class \code{"htest"} with components
 #'   \code{statistic}; \code{parameter}, the degrees of freedom, which is the
-#'   number of tested parameters; \code{p.value}, from the chi-squared
-#'   distribution; \code{null.value}, the null values named as in
-#'   \code{\link{vc_ci}}; \code{alternative}; \code{method}; and
+#'   number of tested parameters or combinations; \code{p.value}, from the
+#'   chi-squared distribution; \code{null.value}, the null values named as
+#'   in \code{\link{vc_ci}}; \code{alternative}; \code{method}; and
 #'   \code{data.name}.
 #'
 #' @details The statistic is the profile score statistic: the score for the
@@ -30,6 +34,17 @@
 #'   dominant, and the error variance is doubled until it is. A warning is
 #'   issued if the maximization stops away from a root of the score.
 #'
+#'   With \code{comb}, each combination takes the place of one parameter, as
+#'   in \code{\link{vc_ci}}, and the start has the combinations at their
+#'   null values and the remaining parameters at their estimates. If the
+#'   covariance matrix of the response is not positive definite there, the
+#'   error variance is doubled with the combinations held at their null
+#'   values. If that cannot make it positive definite, and there is one
+#'   combination and \code{known} is empty, the start is the estimates
+#'   multiplied by the ratio of the null value to the estimate of the
+#'   combination, when that ratio is positive. Otherwise the test stops with
+#'   an error.
+#'
 #' @references Shedden, M. and Ekvall, K. O. (2026). Score-based confidence
 #'   intervals for variance-covariance parameters in linear mixed models.
 #'   arXiv:2610.04181.
@@ -44,21 +59,31 @@
 #' # Random slope variance zero
 #' vc_test(fit, parm = "var_Days|Subject")
 #'
+#' # The random intercept variance plus the error variance equal to 1000
+#' vc_test(fit, comb = c(1, 0, 0, 1), null_value = 1000)
+#'
 #' @export
 vc_test <- function(object, parm = NULL, null_value = 0, expected = TRUE,
                     known = NULL,
-                    method = c("auto", "q_side", "n_side", "spectral"), ...)
+                    method = c("auto", "q_side", "n_side", "spectral"),
+                    comb = NULL, ...)
 {
   setup <- .as_vc_model(object, match.arg(method), !missing(method))
   r     <- setup$r
-  st    <- setup$structure
   .check_flags(list(expected = expected))
   .check_dots(list(...))
 
   # Indices into the covariance parameters, as in vc_ci
   known_idx <- .parm_index(known, setup$names, "known")
   test_idx  <- .parm_index(parm, setup$names, "parm")
-  if (is.null(test_idx)) {
+  if (!is.null(comb)) {
+    if (!is.null(test_idx)) stop("supply parm or comb, not both")
+    # The rows of comb as the coordinates test_idx of a model
+    cm <- .comb_model(setup, .comb_matrix(comb, setup$names, known_idx),
+                      known_idx)
+    setup    <- cm$model
+    test_idx <- cm$idx
+  } else if (is.null(test_idx)) {
     test_idx <- setdiff(seq_len(r - 1), known_idx)
     if (length(test_idx) == 0) {
       stop("no parameters to test: every random-effect parameter is in known")
@@ -68,12 +93,14 @@ vc_test <- function(object, parm = NULL, null_value = 0, expected = TRUE,
   }
   k <- length(test_idx)
   if (!is.numeric(null_value) || !(length(null_value) %in% c(1L, k))) {
-    stop("null_value should be numeric of length 1 or length(parm)")
+    stop("null_value should be numeric of length 1 or one value per tested ",
+         "parameter or combination")
   }
   null_value <- rep_len(null_value, k)
-  if (r %in% test_idx && null_value[test_idx == r] <= 0) {
+  if (is.null(comb) && r %in% test_idx && null_value[test_idx == r] <= 0) {
     stop("The null value of the error variance must be positive")
   }
+  st <- setup$structure
 
   # Start: the estimates, with the tested parameters at their null values.
   # Covariances of a random effect whose variance is tested at zero start at
@@ -90,9 +117,13 @@ vc_test <- function(object, parm = NULL, null_value = 0, expected = TRUE,
   # Construct a feasible start if this one is not; see .feasible_start
   psi <- .feasible_start(psi, fixed, setup)
   if (is.null(psi)) {
-    stop("No feasible starting point: the error variance is fixed and a ",
-         "fixed variance is below the absolute fixed covariances in its row ",
-         "of Psi")
+    stop("No feasible starting point",
+         if (is.null(setup$start)) {
+           paste(": the error variance is fixed and a fixed variance is",
+                 "below the absolute fixed covariances in its row of Psi")
+         } else {
+           " was found at the null value of comb"
+         })
   }
 
   # Maximize over the nuisance parameters; the default iteration limit is

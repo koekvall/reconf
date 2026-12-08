@@ -16,6 +16,7 @@ vc_ci(
   step_size = NULL,
   num_points = 500L,
   method = c("auto", "q_side", "n_side", "spectral"),
+  comb = NULL,
   ...
 )
 }
@@ -47,7 +48,8 @@ estimates.}
 
 \item{nonneg}{if \code{TRUE}, the interval for a variance, the error
 variance included, is intersected with \eqn{[0, \infty)}. An empty
-intersection gives \code{NA} bounds and a warning.}
+intersection gives \code{NA} bounds and a warning. A combination in
+\code{comb} is a variance under the condition in Details.}
 
 \item{onestep}{if \code{TRUE}, the nuisance parameters at each step are
 one iteration of the optimizer, with unbounded trust region, from those
@@ -64,6 +66,12 @@ also stops at distance \code{num_points * step_size} from its origin.}
 \code{"q_side"}, \code{"n_side"}, or \code{"spectral"}. See Details.
 A \code{vc_model} carries the method it was built with.}
 
+\item{comb}{a numeric matrix whose rows are linear combinations of the
+covariance parameters to compute intervals for, in place of
+\code{parm}; a vector is one combination. Columns are in the order of
+the parameters in \code{\link{vc_model}} or named by parameter, with
+weight zero for a parameter without a column. See Details.}
+
 \item{...}{arguments passed to the optimizer \code{\link[trust]{trust}}:
 \code{rinit}, \code{rmax}, \code{iterlim}, \code{fterm}, and
 \code{mterm}; and \code{warn_nonconv}, which if \code{FALSE} suppresses
@@ -78,7 +86,8 @@ fit the estimates are those of lme4, and rows are named
 grouping factor \code{g}, \code{"cov_y.x|g"} for the covariance of
 \code{x} and \code{y}, and \code{"var_Residual"} for the error
 variance, following the names \code{lme4} uses for standard deviations
-and correlations.
+and correlations. With \code{comb}, the rows are named by the row names
+of \code{comb}, or \code{comb1}, \code{comb2}, and so on by position.
 }
 \description{
 Computes confidence intervals for covariance parameters of a linear mixed
@@ -119,6 +128,14 @@ A warning is also issued if an internal maximization stops away from a
 root of the score. With \code{onestep = TRUE} the search points are not
 checked.
 
+With \code{comb}, \eqn{a'\psi}, with \eqn{a} a row of \code{comb}, takes
+the place of one \eqn{\psi_k} with \eqn{a_k \neq 0} as a parameter. Let
+\eqn{A} have \eqn{a_j / n_j} in the \eqn{n_j} entries where the
+covariance matrix \eqn{\Psi} of the random effects has \eqn{\psi_j}, so
+that \eqn{a'\psi = \mathrm{tr}(A \Psi) + a_r \psi_r}, with \eqn{\psi_r}
+the error variance. The combination is a variance for \code{nonneg} if
+\eqn{A} is positive semidefinite and \eqn{a_r \geq 0}.
+
 The likelihood is computed by one of three methods. \code{"q_side"} uses
 sparse \eqn{q \times q} matrices, where \eqn{q} is the number of random
 effects. \code{"n_side"} uses dense \eqn{n \times n} matrices. For models
@@ -138,6 +155,10 @@ vc_ci(fit)
 # The random slope variance, by name or by index
 vc_ci(fit, parm = "var_Days|Subject")
 vc_ci(fit, parm = 3)
+
+# The random intercept variance plus the error variance, and the variance
+# of the random intercept plus five times the random slope
+vc_ci(fit, comb = rbind(total = c(1, 0, 0, 1), day5 = c(1, 10, 25, 0)))
 }
 \references{
 Shedden, M. and Ekvall, K. O. (2026). Score-based confidence

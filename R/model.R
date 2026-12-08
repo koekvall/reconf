@@ -75,9 +75,10 @@ print.vc_model <- function(x, digits = 4, ...) {
 
 # The vc_model object, whatever the model's source: the likelihood as a
 # function of psi (see make_loglik), the number r of covariance parameters,
-# their names, estimates psi_hat, and structure (see .psi_structure), and
-# whether the likelihood is restricted. Y, X, Z, Hlist, REML, and method are
-# as for make_loglik; names default to psi1, ..., psir.
+# their names, estimates psi_hat, and structure (see .psi_structure), the
+# structure matrices Hlist, and whether the likelihood is restricted. Y, X,
+# Z, Hlist, REML, and method are as for make_loglik; names default to psi1,
+# ..., psir.
 .make_setup <- function(Y, X, Z, Hlist, REML, psi_hat, names = NULL,
                         method = "auto") {
   if (is.null(X)) X <- matrix(0, length(Y), 0)
@@ -92,7 +93,7 @@ print.vc_model <- function(x, digits = 4, ...) {
                           precomp = precomp),
          REML = REML, precomp = precomp, psi_hat = psi_hat, r = r,
          names = if (is.null(names)) paste0("psi", seq_len(r)) else names,
-         structure = .psi_structure(Hlist)),
+         structure = .psi_structure(Hlist), Hlist = Hlist),
     class = "vc_model")
 }
 

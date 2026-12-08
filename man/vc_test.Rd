@@ -11,6 +11,7 @@ vc_test(
   expected = TRUE,
   known = NULL,
   method = c("auto", "q_side", "n_side", "spectral"),
+  comb = NULL,
   ...
 )
 }
@@ -22,8 +23,8 @@ vc_test(
 \code{\link{vc_ci}}. If \code{NULL}, all random-effect covariance
 parameters not in \code{known}.}
 
-\item{null_value}{values of the tested parameters under the null
-hypothesis, recycled to the length of \code{parm}.}
+\item{null_value}{values of the tested parameters or combinations under
+the null hypothesis, recycled to their number.}
 
 \item{expected}{if \code{TRUE} use the expected information, otherwise the
 observed information, both in the statistic and in the maximization over
@@ -36,6 +37,11 @@ estimates.}
 \code{"q_side"}, \code{"n_side"}, or \code{"spectral"}. See Details.
 A \code{vc_model} carries the method it was built with.}
 
+\item{comb}{a numeric matrix whose rows are linearly independent
+combinations of the covariance parameters, tested jointly in place of
+\code{parm}; a vector is one combination. Columns and row names are as
+in \code{\link{vc_ci}}.}
+
 \item{...}{arguments passed to the optimizer \code{\link[trust]{trust}}:
 \code{rinit}, \code{rmax}, \code{iterlim}, \code{fterm}, and
 \code{mterm}; and \code{warn_nonconv}, which if \code{FALSE} suppresses
@@ -45,9 +51,9 @@ the warning when the optimizer does not converge. The default
 \value{
 An object of class \code{"htest"} with components
 \code{statistic}; \code{parameter}, the degrees of freedom, which is the
-number of tested parameters; \code{p.value}, from the chi-squared
-distribution; \code{null.value}, the null values named as in
-\code{\link{vc_ci}}; \code{alternative}; \code{method}; and
+number of tested parameters or combinations; \code{p.value}, from the
+chi-squared distribution; \code{null.value}, the null values named as
+in \code{\link{vc_ci}}; \code{alternative}; \code{method}; and
 \code{data.name}.
 }
 \description{
@@ -67,6 +73,17 @@ of the response is not positive definite at this start, free entries
 of \eqn{\Psi} are changed to make its blocks weakly diagonally
 dominant, and the error variance is doubled until it is. A warning is
 issued if the maximization stops away from a root of the score.
+
+With \code{comb}, each combination takes the place of one parameter, as
+in \code{\link{vc_ci}}, and the start has the combinations at their
+null values and the remaining parameters at their estimates. If the
+covariance matrix of the response is not positive definite there, the
+error variance is doubled with the combinations held at their null
+values. If that cannot make it positive definite, and there is one
+combination and \code{known} is empty, the start is the estimates
+multiplied by the ratio of the null value to the estimate of the
+combination, when that ratio is positive. Otherwise the test stops with
+an error.
 }
 \examples{
 library(lme4)
@@ -77,6 +94,9 @@ vc_test(fit)
 
 # Random slope variance zero
 vc_test(fit, parm = "var_Days|Subject")
+
+# The random intercept variance plus the error variance equal to 1000
+vc_test(fit, comb = c(1, 0, 0, 1), null_value = 1000)
 
 }
 \references{

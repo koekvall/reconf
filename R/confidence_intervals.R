@@ -25,7 +25,8 @@
 #'   estimates.
 #' @param nonneg if \code{TRUE}, the interval for a variance, the error
 #'   variance included, is intersected with \eqn{[0, \infty)}. An empty
-#'   intersection gives \code{NA} bounds and a warning.
+#'   intersection gives \code{NA} bounds and a warning. A combination in
+#'   \code{comb} is a variance under the condition in Details.
 #' @param onestep if \code{TRUE}, the nuisance parameters at each step are
 #'   one iteration of the optimizer, with unbounded trust region, from those
 #'   at the previous step. Requires \code{statistic = "score"}.
@@ -37,6 +38,11 @@
 #' @param method computational method for the likelihood: \code{"auto"},
 #'   \code{"q_side"}, \code{"n_side"}, or \code{"spectral"}. See Details.
 #'   A \code{vc_model} carries the method it was built with.
+#' @param comb a numeric matrix whose rows are linear combinations of the
+#'   covariance parameters to compute intervals for, in place of
+#'   \code{parm}; a vector is one combination. Columns are in the order of
+#'   the parameters in \code{\link{vc_model}} or named by parameter, with
+#'   weight zero for a parameter without a column. See Details.
 #' @param ... arguments passed to the optimizer \code{\link[trust]{trust}}:
 #'   \code{rinit}, \code{rmax}, \code{iterlim}, \code{fterm}, and
 #'   \code{mterm}; and \code{warn_nonconv}, which if \code{FALSE} suppresses
@@ -50,7 +56,8 @@
 #'   grouping factor \code{g}, \code{"cov_y.x|g"} for the covariance of
 #'   \code{x} and \code{y}, and \code{"var_Residual"} for the error
 #'   variance, following the names \code{lme4} uses for standard deviations
-#'   and correlations.
+#'   and correlations. With \code{comb}, the rows are named by the row names
+#'   of \code{comb}, or \code{comb1}, \code{comb2}, and so on by position.
 #'
 #' @details
 #' The interval at level \eqn{1 - \alpha} for a parameter \eqn{\psi_j} is
@@ -86,6 +93,14 @@
 #' root of the score. With \code{onestep = TRUE} the search points are not
 #' checked.
 #'
+#' With \code{comb}, \eqn{a'\psi}, with \eqn{a} a row of \code{comb}, takes
+#' the place of one \eqn{\psi_k} with \eqn{a_k \neq 0} as a parameter. Let
+#' \eqn{A} have \eqn{a_j / n_j} in the \eqn{n_j} entries where the
+#' covariance matrix \eqn{\Psi} of the random effects has \eqn{\psi_j}, so
+#' that \eqn{a'\psi = \mathrm{tr}(A \Psi) + a_r \psi_r}, with \eqn{\psi_r}
+#' the error variance. The combination is a variance for \code{nonneg} if
+#' \eqn{A} is positive semidefinite and \eqn{a_r \geq 0}.
+#'
 #' The likelihood is computed by one of three methods. \code{"q_side"} uses
 #' sparse \eqn{q \times q} matrices, where \eqn{q} is the number of random
 #' effects. \code{"n_side"} uses dense \eqn{n \times n} matrices. For models
@@ -111,17 +126,25 @@
 #' # The random slope variance, by name or by index
 #' vc_ci(fit, parm = "var_Days|Subject")
 #' vc_ci(fit, parm = 3)
+#'
+#' # The random intercept variance plus the error variance, and the variance
+#' # of the random intercept plus five times the random slope
+#' vc_ci(fit, comb = rbind(total = c(1, 0, 0, 1), day5 = c(1, 10, 25, 0)))
 #' @export
 vc_ci <- function(object, parm = NULL, level = 0.95,
                   statistic = c("score", "rlrt"), expected = TRUE,
                   known = NULL, nonneg = TRUE, onestep = FALSE,
                   step_size = NULL, num_points = 500L,
-                  method = c("auto", "q_side", "n_side", "spectral"), ...) {
+                  method = c("auto", "q_side", "n_side", "spectral"),
+                  comb = NULL, ...) {
   statistic <- match.arg(statistic)
   setup <- .as_vc_model(object, match.arg(method), !missing(method))
   known <- .parm_index(known, setup$names, "known")
   parm  <- .parm_index(parm, setup$names, "parm")
-  if (is.null(parm)) {
+  if (!is.null(comb)) {
+    if (!is.null(parm)) stop("supply parm or comb, not both")
+    comb <- .comb_matrix(comb, setup$names, known)
+  } else if (is.null(parm)) {
     parm <- setdiff(seq_len(setup$r), known)
     if (length(parm) == 0) {
       stop("no parameters to compute intervals for: every parameter is in ",
@@ -151,8 +174,9 @@ vc_ci <- function(object, parm = NULL, level = 0.95,
   .check_dots(list(...))
 
   # The information at the estimate sets the default step size for every
-  # parameter, so it is computed once here
-  inf_hat <- if (is.null(step_size)) {
+  # parameter and the parameter a combination replaces, so it is computed
+  # once here
+  inf_hat <- if (is.null(step_size) || !is.null(comb)) {
     setup$ll(setup$psi_hat, get_val = FALSE, get_score = FALSE)$inf_mat
   }
 
@@ -162,14 +186,25 @@ vc_ci <- function(object, parm = NULL, level = 0.95,
     .rlrt_reference(setup, known, expected, ...)
   }
 
-  ci <- do.call(rbind, lapply(parm, function(j) {
-    .ci_lmer_core(setup, test_idx = j, level = level, step_size = step_size,
-                  num_points = num_points, expected = expected,
-                  known_idx = known, onestep = onestep, nonneg = nonneg,
-                  statistic = statistic, rlrt_ref = rlrt_ref,
-                  inf_hat = inf_hat, ...)
-  }))
-  .as_vc_ci(ci, level = level, REML = setup$REML, statistic = statistic)
+  # A parameter is the combination with weight one on it alone
+  if (is.null(comb)) {
+    comb <- diag(setup$r)[parm, , drop = FALSE]
+    rownames(comb) <- setup$names[parm]
+  }
+  ci <- lapply(seq_len(nrow(comb)), function(i) {
+    # The row as coordinate idx of its own model
+    cm <- .comb_model(setup, comb[i, , drop = FALSE], known, inf_hat)
+    # The reference maximizer in the coordinates of that model
+    ref <- rlrt_ref
+    if (!is.null(ref)) ref$arg[cm$idx] <- sum(comb[i, ] * ref$arg)
+    .ci_lmer_core(cm$model, test_idx = cm$idx, level = level,
+                  step_size = step_size, num_points = num_points,
+                  expected = expected, known_idx = known, onestep = onestep,
+                  nonneg = nonneg, statistic = statistic, rlrt_ref = ref,
+                  inf_hat = cm$inf, ...)
+  })
+  .as_vc_ci(do.call(rbind, ci), level = level, REML = setup$REML,
+            statistic = statistic)
 }
 
 
@@ -380,8 +415,11 @@ vc_ci <- function(object, parm = NULL, level = 0.95,
 # entries in its row. A free error variance is then doubled until Sigma is
 # positive definite, which holds for a large enough error variance. Returns
 # NULL only if the error variance is fixed and no feasible point was found.
+# A model with a start function of its own, as from .comb_setup, uses that
+# for an infeasible psi.
 .feasible_start <- function(psi, fixed, setup) {
   if (is.finite(.ll_value(psi, setup$ll))) return(psi)
+  if (!is.null(setup$start)) return(setup$start(psi, fixed))
   r       <- setup$r
   st      <- setup$structure
   is_free <- !(seq_len(r) %in% fixed)
@@ -557,13 +595,14 @@ vc_ci <- function(object, parm = NULL, level = 0.95,
       theta_warm <- .feasible_start(theta_warm, fixed_psi, ctx$setup)
       if (is.null(theta_warm)) {
         # Only possible with the error variance fixed, as at a lower clamp
-        # of zero for the error variance
-        if (direction == -1L && is.finite(lower_clamp)) return(lower_clamp)
-        side <- if (direction == -1L) "lower" else "upper"
+        # of zero for the error variance, or in a model with its own start
+        # function, which always gets the warning
+        bound <- if (direction == -1L) lower_clamp else Inf
+        if (is.finite(bound) && is.null(ctx$setup$start)) return(bound)
         warning("No feasible starting point was found for the next step of ",
-                "the ", side, " search; returning ",
-                if (direction == -1L) "-Inf." else "Inf.")
-        return(if (direction == -1L) -Inf else Inf)
+                "the ", if (direction == -1L) "lower" else "upper",
+                " search; returning ", bound, ".")
+        return(bound)
       }
     }
 
